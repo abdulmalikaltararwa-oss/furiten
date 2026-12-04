@@ -1288,14 +1288,16 @@ body {
   border-radius: 12px;
 }
 
-/* The field takes the footer's width, between nothing on the left and the close button on the right. */
+/* The field lies over the footer's left, from the search button's place to the close button's, growing rightwards
+   as it opens. The buttons keep their places under it, rather than being pushed aside. */
 .deck-footer.searching .search {
-  flex: 1;
+  position: absolute;
+  top: 14px;
+  left: 16px;
+  right: 72px;
+  width: auto;
+  z-index: 1;
   animation: search-open 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
-}
-
-.deck-footer.searching .spacer {
-  display: none;
 }
 
 @keyframes search-open {

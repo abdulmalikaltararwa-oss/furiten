@@ -9,7 +9,8 @@ struct TagScreen: View {
     let tag: String
     @State private var cards: [CardView]?
     @State private var draft = ""
-    @State private var searchPresented = false
+    /// Search is open in the footer: the field across it, and the header out of its way.
+    @State private var searching = false
     @State private var collapsed = false
     @State private var headerShown = true
     @State private var search = ""
@@ -22,6 +23,7 @@ struct TagScreen: View {
 
     var body: some View {
         let sort = library.sort(tagKey(tag))
+        GeometryReader { geo in
         VStack(spacing: 0) {
             // 44 for the title row, and the 10 below it before the tool row.
             header
@@ -31,6 +33,7 @@ struct TagScreen: View {
                 .padding(.horizontal, 16)
                 .padding(.bottom, 10)
             content
+                .ignoresSafeArea(.keyboard, edges: .bottom)
         }
             .background(palette.page)
             .refreshable { await library.refresh() }
@@ -38,28 +41,26 @@ struct TagScreen: View {
             .navigationBarTitleDisplayMode(.inline)
             // The tag's own header, in the page, so search can slide it and the tool row up as one.
             .toolbar(.hidden, for: .navigationBar)
-            .searchable(text: $draft, isPresented: $searchPresented, prompt: "Search cards")
-            .searchToolbarBehavior(.minimize)
-            .task(id: searchPresented) {
-                // A new transaction: the search presentation's own has animations off.
-                try? await Task.sleep(for: .milliseconds(1))
-                if searchPresented {
-                    withAnimation(.smooth(duration: 0.18)) { headerShown = false }
-                    withAnimation(.smooth(duration: 0.3)) { collapsed = true }
-                } else {
-                    withAnimation(.smooth(duration: 0.3)) { collapsed = false }
-                    try? await Task.sleep(for: .milliseconds(220))
-                    guard !Task.isCancelled else { return }
-                    withAnimation(.smooth(duration: 0.14)) { headerShown = true }
-                }
+            .safeAreaBar(edge: .bottom) {
+                PageSearchBar(draft: $draft, searching: $searching, placeholder: "Search cards")
             }
-            .toolbar {
-                DefaultToolbarItem(kind: .search, placement: .bottomBar)
-                ToolbarSpacer(.flexible, placement: .bottomBar)
-                ToolbarItem(placement: .bottomBar) {
-                    CramButton(cards: cards ?? []) { cramming = Cram(title: "#\(tag)", deck: nil, cards: cards ?? []) }
+            .overlay(alignment: .topLeading) {
+                let shown = cards ?? []
+                PageButtons(
+                    cards: shown,
+                    onReview: { cramming = Cram(title: "#\(tag)", deck: nil, cards: shown) })
+                    .frame(width: screenSize.width, height: screenSize.height, alignment: .bottom)
+                    // Pinned to the screen's bottom, but part of the page sideways: it slides with the drawer.
+                    .offset(y: -geo.frame(in: .global).minY)
+            }
+            .onChange(of: searching) { _, open in
+                if open {
+                    withAnimation(.easeInOut(duration: 0.2)) { headerShown = false }
+                    withAnimation(.easeInOut(duration: 0.25)) { collapsed = true }
+                } else {
+                    withAnimation(.easeInOut(duration: 0.25)) { collapsed = false }
+                    withAnimation(.easeInOut(duration: 0.16).delay(0.08)) { headerShown = true }
                 }
-                ToolbarSpacer(.flexible, placement: .bottomBar)
             }
             .navigationDestination(for: CardView.self) { card in
                 CardDetail(card: card) { editing = .edit(card) }
@@ -81,6 +82,7 @@ struct TagScreen: View {
                     library.fail(error)
                 }
             }
+        }
     }
 
     /// The tag's name and the sidebar's button; the page's own header, so it can collapse with the tool row.
@@ -134,6 +136,7 @@ struct TagScreen: View {
                 Button("Clear search") {
                     draft = ""
                     search = ""
+                    withAnimation(.easeInOut(duration: 0.25)) { searching = false }
                 }
                 .buttonStyle(.glass)
             }

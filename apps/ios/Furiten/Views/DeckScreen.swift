@@ -9,9 +9,10 @@ struct DeckScreen: View {
     @Environment(\.showSidebar) private var showSidebar
     @State private var editing: Editing?
     @State private var draft = ""
-    @State private var searchPresented = false
-    /// Search has opened and the header is collapsing; its own state so the animation isn't part of the search
-    /// presentation's transaction, which has no animation.
+    /// Search is open in the footer: the field across it, and the header out of its way.
+    @State private var searching = false
+    /// Search has opened and the header is collapsing; its own state, so the title can leave before the slide and
+    /// return after it.
     @State private var collapsed = false
     /// The header's title and buttons, which leave before the slide and return after it.
     @State private var headerShown = true
@@ -37,6 +38,7 @@ struct DeckScreen: View {
         .cardHistorySheet($history)
         .onChange(of: library.deckId) {
             draft = ""
+            withAnimation(.easeInOut(duration: 0.25)) { searching = false }
             selected = nil
         }
         #if DEBUG
@@ -59,6 +61,7 @@ struct DeckScreen: View {
     #endif
 
     private func page(_ deck: DeckSummary) -> some View {
+        GeometryReader { geo in
         VStack(spacing: 0) {
             // 44 for the title row, and the 10 below it before the tool row.
             header(deck)
@@ -68,6 +71,7 @@ struct DeckScreen: View {
                 .padding(.horizontal, 16)
                 .padding(.bottom, 10)
             cards(deck)
+                .ignoresSafeArea(.keyboard, edges: .bottom)
         }
             .background(palette.page)
             .refreshable { await library.refresh() }
@@ -76,40 +80,35 @@ struct DeckScreen: View {
             // The deck's own header, in the page, so search can slide it and the tool row up as one; the system bar
             // would snap shut instead.
             .toolbar(.hidden, for: .navigationBar)
-            .searchable(text: $draft, isPresented: $searchPresented, prompt: "Search cards")
-            .searchToolbarBehavior(.minimize)
-            .task(id: searchPresented) {
-                // A new transaction: the search presentation's own has animations off.
-                try? await Task.sleep(for: .milliseconds(1))
-                if searchPresented {
-                    // Gone before the row starts moving.
-                    withAnimation(.smooth(duration: 0.18)) { headerShown = false }
-                    withAnimation(.smooth(duration: 0.3)) { collapsed = true }
-                } else {
-                    withAnimation(.smooth(duration: 0.3)) { collapsed = false }
-                    // Back once the row has made room for it.
-                    try? await Task.sleep(for: .milliseconds(80))
-                    guard !Task.isCancelled else { return }
-                    withAnimation(.smooth(duration: 0.14)) { headerShown = true }
-                }
+            .safeAreaBar(edge: .bottom) {
+                PageSearchBar(draft: $draft, searching: $searching, placeholder: "Search cards")
             }
-            .toolbar {
-                DefaultToolbarItem(kind: .search, placement: .bottomBar)
-                ToolbarSpacer(.flexible, placement: .bottomBar)
-                ToolbarItem(placement: .bottomBar) {
-                    let cards = library.cardsFor == deck.id ? library.cards : []
-                    CramButton(cards: cards) { cramming = Cram(title: deck.name, deck: deck.id, cards: cards) }
-                }
-                ToolbarSpacer(.flexible, placement: .bottomBar)
-                ToolbarItem(placement: .bottomBar) {
-                    Button { editing = .new(deck: deck.id) } label: { Image.icon("plus", size: Image.barIconSize) }
-                        .accessibilityLabel("New card")
+            .overlay(alignment: .topLeading) {
+                let cards = library.cardsFor == deck.id ? library.cards : []
+                PageButtons(
+                    cards: cards,
+                    onReview: { cramming = Cram(title: deck.name, deck: deck.id, cards: cards) },
+                    onNew: { editing = .new(deck: deck.id) })
+                    .frame(width: screenSize.width, height: screenSize.height, alignment: .bottom)
+                    // Pinned to the screen's bottom, but part of the page sideways: it slides with the drawer.
+                    .offset(y: -geo.frame(in: .global).minY)
+            }
+            .onChange(of: searching) { _, open in
+                if open {
+                    // Gone before the row starts moving.
+                    withAnimation(.easeInOut(duration: 0.2)) { headerShown = false }
+                    withAnimation(.easeInOut(duration: 0.25)) { collapsed = true }
+                } else {
+                    withAnimation(.easeInOut(duration: 0.25)) { collapsed = false }
+                    // Back once the row has made room for it.
+                    withAnimation(.easeInOut(duration: 0.16).delay(0.08)) { headerShown = true }
                 }
             }
             .task(id: draft) {
                 try? await Task.sleep(for: .milliseconds(150))
                 if !Task.isCancelled { library.setSearch(draft) }
             }
+        }
     }
 
     /// The deck's name and actions; the page's own header, so it can collapse with the tool row when search opens.

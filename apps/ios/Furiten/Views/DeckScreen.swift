@@ -9,6 +9,12 @@ struct DeckScreen: View {
     @Environment(\.showSidebar) private var showSidebar
     @State private var editing: Editing?
     @State private var draft = ""
+    @State private var searchPresented = false
+    /// Search has opened and the header is collapsing; its own state so the animation isn't part of the search
+    /// presentation's transaction, which has no animation.
+    @State private var collapsed = false
+    /// The header's title and buttons, which leave before the slide and return after it.
+    @State private var headerShown = true
     @State private var cramming: Cram?
     /// The card whose history is open, as a sheet.
     @State private var history: CardHistoryTarget?
@@ -53,26 +59,41 @@ struct DeckScreen: View {
     #endif
 
     private func page(_ deck: DeckSummary) -> some View {
-        cards(deck)
+        VStack(spacing: 0) {
+            // 44 for the title row, and the 10 below it before the tool row.
+            header(deck)
+                .opacity(headerShown ? 1 : 0)
+                .frame(height: collapsed ? 0 : 54, alignment: .top)
+            ToolRow(page: deck.id, deck: deck.id)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 10)
+            cards(deck)
+        }
             .background(palette.page)
             .refreshable { await library.refresh() }
             .navigationTitle(deck.name)
             .navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $draft, prompt: "Search cards")
+            // The deck's own header, in the page, so search can slide it and the tool row up as one; the system bar
+            // would snap shut instead.
+            .toolbar(.hidden, for: .navigationBar)
+            .searchable(text: $draft, isPresented: $searchPresented, prompt: "Search cards")
             .searchToolbarBehavior(.minimize)
-            .safeAreaBar(edge: .top) {
-                ToolRow(page: deck.id, deck: deck.id)
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 10)
+            .task(id: searchPresented) {
+                // A new transaction: the search presentation's own has animations off.
+                try? await Task.sleep(for: .milliseconds(1))
+                if searchPresented {
+                    // Gone before the row starts moving.
+                    withAnimation(.smooth(duration: 0.18)) { headerShown = false }
+                    withAnimation(.smooth(duration: 0.3)) { collapsed = true }
+                } else {
+                    withAnimation(.smooth(duration: 0.3)) { collapsed = false }
+                    // Back once the row has made room for it.
+                    try? await Task.sleep(for: .milliseconds(80))
+                    guard !Task.isCancelled else { return }
+                    withAnimation(.smooth(duration: 0.14)) { headerShown = true }
+                }
             }
             .toolbar {
-                if let showSidebar {
-                    ToolbarItem(placement: .topBarLeading) {
-                        Button("Decks", systemImage: "sidebar.leading", action: showSidebar)
-                    }
-                }
-                ToolbarItem(placement: .topBarTrailing) { DeckMenu(deck: deck) }
-
                 DefaultToolbarItem(kind: .search, placement: .bottomBar)
                 ToolbarSpacer(.flexible, placement: .bottomBar)
                 ToolbarItem(placement: .bottomBar) {
@@ -89,6 +110,37 @@ struct DeckScreen: View {
                 try? await Task.sleep(for: .milliseconds(150))
                 if !Task.isCancelled { library.setSearch(draft) }
             }
+    }
+
+    /// The deck's name and actions; the page's own header, so it can collapse with the tool row when search opens.
+    private func header(_ deck: DeckSummary) -> some View {
+        HStack(spacing: 8) {
+            if let showSidebar {
+                Button(action: showSidebar) {
+                    Image(systemName: "sidebar.leading")
+                        .font(.system(size: 17, weight: .semibold))
+                        .frame(width: 44, height: 44)
+                        .contentShape(.circle)
+                }
+                .buttonStyle(.plain)
+                .glassEffect(.regular.interactive(), in: .circle)
+                .accessibilityLabel("Decks")
+            } else {
+                Color.clear.frame(width: 44, height: 44)
+            }
+            Spacer(minLength: 8)
+            Text(deck.name).font(.headline).lineLimit(1).layoutPriority(1)
+            Spacer(minLength: 8)
+            DeckMenu(deck: deck)
+                .labelStyle(.iconOnly)
+                .tint(.primary)
+                .frame(width: 44, height: 44)
+                .contentShape(.circle)
+                .glassEffect(.regular.interactive(), in: .circle)
+                .accessibilityLabel("Deck actions")
+        }
+        .padding(.horizontal, 16)
+        .frame(height: 44)
     }
 
     @ViewBuilder

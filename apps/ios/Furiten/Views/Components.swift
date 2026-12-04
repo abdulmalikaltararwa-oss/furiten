@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 // Small pieces the screens share. The app uses the system's own look: semantic colours (or the Furiten theme's
 // palette, see Theme.swift), text styles and Liquid Glass for controls. Content (cards, sides) sits on opaque grouped surfaces with a lit edge; glass is only for controls and
@@ -92,15 +93,183 @@ struct TagChip: View {
 /// Review in a card list's bottom toolbar: crams the cards the list is showing, so it's off while there are none.
 struct CramButton: View {
     let cards: [CardView]
+    /// Around the title, to make the button as big as a bar whose own items are.
+    var padding = EdgeInsets()
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             // In a bottom bar the system sets the title in a darker tint, hard to read on the button's fill.
             Text("Review").fontWeight(.semibold).foregroundStyle(.white)
+                .padding(padding)
         }
         .buttonStyle(.glassProminent)
             .disabled(cards.isEmpty)
+    }
+}
+
+/// The key window's size, for a footer placed against the screen rather than a keyboard-adjusted page.
+@MainActor var screenSize: CGSize {
+    for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }) {
+        if let window = scene.windows.first(where: { $0.isKeyWindow }) { return window.bounds.size }
+    }
+    return UIScreen.main.bounds.size
+}
+
+/// Review and New card at the foot of a page, pinned to the screen: they stay where they are when the keyboard
+/// comes, behind it.
+struct PageButtons: View {
+    let cards: [CardView]
+    let onReview: () -> Void
+    var onNew: (() -> Void)?
+    /// Out while the keyboard is up, so the buttons don't show through it.
+    @State private var keyboardUp = false
+
+    var body: some View {
+        GeometryReader { _ in
+            ZStack(alignment: .bottomLeading) {
+                HStack(spacing: 8) {
+                    // The system's bottom bar items: 48 points tall, inset 28 from the screen's edges.
+                    Color.clear.frame(width: 48, height: 48)
+                    Spacer(minLength: 8)
+                    CramButton(
+                        cards: cards, padding: EdgeInsets(top: 7, leading: 3.5, bottom: 7, trailing: 3.5),
+                        action: onReview)
+                    Spacer(minLength: 8)
+                    if let onNew {
+                        Button(action: onNew) {
+                            Image.icon("plus", size: Image.barIconSize).foregroundStyle(.primary)
+                        }
+                        .buttonStyle(.plain)
+                        .frame(width: 48, height: 48)
+                        .contentShape(.circle)
+                        .glassEffect(.regular.interactive(), in: .circle)
+                        .accessibilityLabel("New card")
+                    } else {
+                        Color.clear.frame(width: 48, height: 48)
+                    }
+                }
+                .padding(.horizontal, 28)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+            .padding(.bottom, 28)
+        }
+        .opacity(keyboardUp ? 0 : 1)
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { note in
+            let end = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect
+            let duration = note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double ?? 0.25
+            guard let window = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
+                .flatMap(\.windows).first(where: \.isKeyWindow)
+            else { return }
+            let up = (end?.minY ?? window.bounds.maxY) < window.bounds.maxY
+            withAnimation(.easeOut(duration: min(duration, 0.14))) { keyboardUp = up }
+        }
+    }
+}
+
+/// A page's search: a button on the left that opens into a field across the footer, wider than the buttons' row. It
+/// lives in the page's bottom bar, so the keyboard carries it up, pinned to it, while the buttons stay put.
+struct PageSearchBar: View {
+    @Binding var draft: String
+    @Binding var searching: Bool
+    let placeholder: String
+    @FocusState private var focused: Bool
+    /// How far the keyboard is up, for the field's gap above it.
+    @State private var keyboardLift: CGFloat = 0
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                pageSearch(width: searching ? geo.size.width - 32 : 48)
+                    .offset(x: searching ? 16 : 28)
+            }
+        }
+        .frame(height: 48)
+        // A constant gap keeps the page's own inset fixed; the bar sits 28 above the screen's bottom at rest and
+        // 10 above the keyboard, without resizing anything under it.
+        .padding(.bottom, 10)
+        .offset(y: keyboardLift > 0 ? 0 : 16)
+        .onChange(of: searching) { _, open in
+            if focused != open { focused = open }
+        }
+        .onChange(of: focused) { _, on in
+            // Dismissed with nothing typed: there's nothing to keep open for.
+            if !on && searching && draft.isEmpty { close() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { note in
+            let end = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect
+            let duration = note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double ?? 0.25
+            guard let window = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
+                .flatMap(\.windows).first(where: \.isKeyWindow)
+            else { return }
+            let overlap = max(0, window.bounds.maxY - (end?.minY ?? window.bounds.maxY))
+            withAnimation(.easeInOut(duration: duration)) {
+                keyboardLift = max(0, overlap - window.safeAreaInsets.bottom)
+            }
+        }
+    }
+
+    /// The search bar itself, a capsule as wide as the footer when open and the button's 48 points when closed. Its
+    /// contents lay out to the width it has, so the right end grows out of the button rather than appearing.
+    private func pageSearch(width: CGFloat) -> some View {
+        HStack(spacing: 0) {
+            if searching {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 19))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 48, height: 48)
+                    .onTapGesture { focused = true }
+                    .accessibilityHidden(true)
+                TextField(placeholder, text: $draft)
+                    .focused($focused)
+                    .font(.body)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .submitLabel(.search)
+                    .onSubmit { focused = false }
+                    .accessibilityLabel(placeholder)
+                if !draft.isEmpty {
+                    Button {
+                        draft = ""
+                        focused = true
+                    } label: {
+                        Image(systemName: "xmark.circle.fill").font(.system(size: 16)).foregroundStyle(.tertiary)
+                            .frame(width: 32, height: 48)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Clear search")
+                }
+                Button(action: close) {
+                    Image(systemName: "xmark").font(.system(size: 17)).foregroundStyle(.secondary)
+                        .frame(width: 48, height: 48).contentShape(.circle)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Close search")
+            } else {
+                Button(action: open) {
+                    Image(systemName: "magnifyingglass").font(.system(size: 21))
+                        .frame(width: 48, height: 48).contentShape(.circle)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Search cards")
+            }
+        }
+        .frame(width: width, alignment: .leading)
+        .glassEffect(.regular.interactive(), in: .capsule)
+        // Behind the glass, so the field covers the page rather than showing it through.
+        .background(palette.card, in: .capsule)
+    }
+
+    @Environment(\.palette) private var palette
+
+    private func open() {
+        withAnimation(.easeInOut(duration: 0.25)) { searching = true }
+    }
+
+    private func close() {
+        draft = ""
+        withAnimation(.easeInOut(duration: 0.25)) { searching = false }
+        focused = false
     }
 }
 

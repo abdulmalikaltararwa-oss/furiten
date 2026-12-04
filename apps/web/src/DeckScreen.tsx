@@ -209,8 +209,9 @@ export function Tools(props: { page: Page }) {
 /**
  * Search, Review and New card (on a deck's page), floating over the cards at the foot of the page, as on iOS: Review, in
  * the middle, crams the cards the page lists (Review.tsx); search is a button on the left that
- * opens into a field across the footer (New card steps aside for a button that closes it), and stays open while there's
- * a search. The field leads the URL while you type; Back, Clear search or another page set it from the URL.
+ * opens into a field over Review and New card, from its button's place rightwards (New card becomes a button that
+ * closes it), and stays open while there's a search. The field leads the URL while you type; Back, Clear search or
+ * another page set it from the URL.
  */
 export function PageFooter(props: { page: Page; onNewCard?: () => void }) {
   const app = useContext(AppContext);
@@ -243,20 +244,46 @@ export function PageFooter(props: { page: Page; onNewCard?: () => void }) {
 
   return (
     <footer ref={footer} class={["deck-footer", { searching: open() }]}>
+      {/* The buttons keep their places: the field opens over them rather than pushing them aside. */}
+      <Show when={!open()} fallback={<span class="fab-balance" aria-hidden="true" />}>
+        <button
+          data-component="button-v2" data-variant="neutral" data-size="touch" class="fab" aria-label="Search cards"
+          onClick={() => {
+            setFocused(true);
+            queueMicrotask(() => input?.focus());
+          }}
+        >
+          <Icon name="search" />
+        </button>
+      </Show>
+      <span class="spacer" />
+      <CramButton
+        cards={app.cardsAre(pageCards(props.page, url.search)) ? app.state.cards : null}
+        at={pageCram(props.page, url.search)}
+      />
+      <span class="spacer" />
       <Show
         when={open()}
         fallback={
-          <button
-            data-component="button-v2" data-variant="neutral" data-size="touch" class="fab" aria-label="Search cards"
-            onClick={() => {
-              setFocused(true);
-              queueMicrotask(() => input?.focus());
-            }}
-          >
-            <Icon name="search" />
-          </button>
+          <Show when={props.onNewCard} fallback={<span class="fab-balance" aria-hidden="true" />}>
+            {(onNewCard) => (
+              <button data-component="button-v2" data-variant="neutral" data-size="touch" class="fab" aria-label="New card" onClick={() => onNewCard()()}>
+                <Icon name="plus" />
+              </button>
+            )}
+          </Show>
         }
       >
+        <button
+          data-component="button-v2" data-variant="neutral" data-size="touch" class="fab" aria-label="Close search"
+          // Before the field's blur, so a tap here clears the search rather than only closing the keyboard.
+          onPointerDown={(e) => e.preventDefault()}
+          onClick={close}
+        >
+          <Icon name="close" />
+        </button>
+      </Show>
+      <Show when={open()}>
         <Field
           ref={(el) => (input = el)}
           class="search"
@@ -283,36 +310,6 @@ export function PageFooter(props: { page: Page; onNewCard?: () => void }) {
             }
           }}
         />
-      </Show>
-      <span class="spacer" />
-      {/* Out of the way while typing; back between the field and Close once the search is in. */}
-      <Show when={!focused()}>
-        <CramButton
-          cards={app.cardsAre(pageCards(props.page, url.search)) ? app.state.cards : null}
-          at={pageCram(props.page, url.search)}
-        />
-      </Show>
-      <span class="spacer" />
-      <Show
-        when={open()}
-        fallback={
-          <Show when={props.onNewCard} fallback={<span class="fab-balance" aria-hidden="true" />}>
-            {(onNewCard) => (
-              <button data-component="button-v2" data-variant="neutral" data-size="touch" class="fab" aria-label="New card" onClick={() => onNewCard()()}>
-                <Icon name="plus" />
-              </button>
-            )}
-          </Show>
-        }
-      >
-        <button
-          data-component="button-v2" data-variant="neutral" data-size="touch" class="fab" aria-label="Close search"
-          // Before the field's blur, so a tap here clears the search rather than only closing the keyboard.
-          onPointerDown={(e) => e.preventDefault()}
-          onClick={close}
-        >
-          <Icon name="close" />
-        </button>
       </Show>
     </footer>
   );
